@@ -77,6 +77,7 @@ text = '\n'.join(line for line in lines if line)
      或 new_entry['hash'] == del_entry['hash']        →  文件 ingest 后被修改过，hash 已更新
    - Tie-breaking（多个 del_entry 匹配同一个 new_entry）：
      优先选择 `ingested_at` 最新的（最近被 ingest 的）
+     若 `ingested_at` 相同，选择字典序最小的 `del_path`
      若都没有 `ingested_at`，选择字典序最小的 `del_path`
 
 3. 迁移操作（匹配成功时）：
@@ -85,7 +86,7 @@ text = '\n'.join(line for line in lines if line)
    - new_entry['converted_path'] = None（路径变化，需重新 convert）
    - 删除旧的 md-cache 文件：使用 del_entry['converted_path']（若存在且不为 None），而非直接用 del_path（因为 HTML/PDF/DOCX 的 md-cache 扩展名是 .md）
    - 从 index['files'] 中删除旧路径条目
-   - 打印: "Migrated <del_path> -> <new_path> (N knowledge pages)"
+   - 打印: "Migrated <del_path> -> <new_path> (N knowledge page(s))"
 
 4. 去重保护：
    - 一个 deleted_entry 只能被一个 new_entry 匹配
@@ -123,6 +124,9 @@ text = '\n'.join(line for line in lines if line)
    - `a.md` 不在 `index['files']` 中
    - `b.md` 的 `status` 为 `current`
    - `b.md` 的 `knowledge_pages` 与之前 `a.md` 的一致
+   - `b.md` 的 `converted_path` 为 `None`
+   - `b.md` 的 `ingested_hash` 与之前 `a.md` 的一致
+   - `b.md` 的 `ingested_at` 与之前 `a.md` 的一致
    - 旧 `md-cache/a.md` 不存在
 
 新增 `test_scan_rename_migration_stale`：
@@ -136,6 +140,9 @@ text = '\n'.join(line for line in lines if line)
 7. 断言：
    - `b.md` 的 `status` 为 `stale`
    - `b.md` 的 `knowledge_pages` 已迁移
+   - `b.md` 的 `converted_path` 为 `None`
+   - `b.md` 的 `ingested_hash` 等于原 `ingested_hash`
+   - `b.md` 的 `ingested_at` 等于原 `ingested_at`
 
 新增 `test_scan_rename_tiebreaking`：
 
@@ -178,7 +185,7 @@ text = '\n'.join(line for line in lines if line)
 - 模式以 `/` 结尾时，只匹配目录：去掉尾部 `/` 后：
   - 若模式不含 `/`（如 `temp/`），用 `fnmatch` 匹配 `rel_path` 的每一个路径组件
   - 若模式包含 `/`（如 `docs/private/`），用 `fnmatch` 匹配 `rel_path` 的每一个前缀路径（如 `docs/private`）
-- 模式不含 `/` 时，同时匹配文件名和完整相对路径
+- 模式不含 `/` 时，分别用 `fnmatch` 匹配文件名和完整相对路径，任一匹配即视为命中（即排除该文件）
 - 模式包含 `/` 但不用 `/` 结尾时（如 `docs/*.md`），用 `fnmatch` 匹配完整相对路径
 - 不支持 `!` 否定模式、`**` 递归通配、以及 `/` 开头的根级锚定模式（简化实现，覆盖 90% 场景）
 
