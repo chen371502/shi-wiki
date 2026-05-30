@@ -74,7 +74,7 @@ text = '\n'.join(line for line in lines if line)
 2. 匹配规则（按优先级）：
    - 对 (new_path, new_entry)，查找是否存在 (del_path, del_entry) 满足：
      new_entry['hash'] == del_entry['ingested_hash']  →  文件 ingest 后未修改，仅被重命名
-     或 new_entry['hash'] == del_entry['hash']        →  文件未被 ingest 过或 ingest 后未修改
+     或 new_entry['hash'] == del_entry['hash']        →  文件 ingest 后被修改过，hash 已更新
    - Tie-breaking（多个 del_entry 匹配同一个 new_entry）：
      优先选择 `ingested_at` 最新的（最近被 ingest 的）
      若都没有 `ingested_at`，选择字典序最小的 `del_path`
@@ -83,7 +83,7 @@ text = '\n'.join(line for line in lines if line)
    - 将 del_entry 的 knowledge_pages、ingested_at、ingested_hash 复制到 new_entry
    - new_entry['status'] = 'current'（若 hash == ingested_hash）否则 'stale'
    - new_entry['converted_path'] = None（路径变化，需重新 convert）
-   - 删除旧的 md-cache 文件（md-cache/<del_path>）
+   - 删除旧的 md-cache 文件：使用 del_entry['converted_path']（若存在且不为 None），而非直接用 del_path（因为 HTML/PDF/DOCX 的 md-cache 扩展名是 .md）
    - 从 index['files'] 中删除旧路径条目
    - 打印: "Migrated <del_path> -> <new_path> (N knowledge pages)"
 
@@ -130,11 +130,27 @@ text = '\n'.join(line for line in lines if line)
 1. 创建 `work/a.md`，执行 scan + convert
 2. 伪造 ingest 状态（写入 `knowledge_pages`、`ingested_at`、`ingested_hash`）
 3. **修改文件内容，使新 hash ≠ 原 ingested_hash**
-4. 将 `a.md` 重命名为 `b.md`
-5. 执行 scan
-6. 断言：
+4. **执行 scan**，让 index 中 `a.md` 的 `hash` 更新为新值（此时 status 应为 `stale`）
+5. 将 `a.md` 重命名为 `b.md`
+6. 执行 scan
+7. 断言：
    - `b.md` 的 `status` 为 `stale`
    - `b.md` 的 `knowledge_pages` 已迁移
+
+新增 `test_scan_rename_tiebreaking`：
+
+1. 创建两个内容相同的文件 `work/a.md` 和 `work/b.md`，执行 scan
+2. 分别伪造 ingest 状态，使 `a.md` 的 `ingested_at` 早于 `b.md`
+3. 删除 `a.md` 和 `b.md`，创建 `work/c.md`（内容相同）
+4. 执行 scan
+5. 断言：`c.md` 继承 `b.md` 的 `knowledge_pages`（`ingested_at` 更新的优先）
+
+新增 `test_scan_rename_dedup`：
+
+1. 创建 `work/a.md`，执行 scan + 伪造 ingest
+2. 删除 `a.md`，创建 `work/b.md` 和 `work/c.md`（内容相同）
+3. 执行 scan
+4. 断言：只有一个文件（字典序较小的那个）继承 `knowledge_pages`，另一个保持 `new`
 
 ## 4. `.wikiignore` 黑名单支持
 
@@ -148,7 +164,7 @@ text = '\n'.join(line for line in lines if line)
 
 **新增 `load_wikiignore(work_path: Path) -> list[str]`：**
 
-- 读取 `work_path / '.wikiignore'`
+- 以 UTF-8 读取 `work_path / '.wikiignore'`
 - 忽略空行和 `#` 开头的注释行
 - 返回有效模式字符串列表
 - 文件不存在时返回空列表
@@ -159,10 +175,12 @@ text = '\n'.join(line for line in lines if line)
 
 - 使用 Python 标准库 `fnmatch` 进行 glob 匹配
 - 支持 `*`、`?`、`[]`
-- 模式以 `/` 结尾时，只匹配目录：去掉尾部 `/` 后，用 `fnmatch` 匹配 `rel_path` 的每一个路径组件
+- 模式以 `/` 结尾时，只匹配目录：去掉尾部 `/` 后：
+  - 若模式不含 `/`（如 `temp/`），用 `fnmatch` 匹配 `rel_path` 的每一个路径组件
+  - 若模式包含 `/`（如 `docs/private/`），用 `fnmatch` 匹配 `rel_path` 的每一个前缀路径（如 `docs/private`）
 - 模式不含 `/` 时，同时匹配文件名和完整相对路径
 - 模式包含 `/` 但不用 `/` 结尾时（如 `docs/*.md`），用 `fnmatch` 匹配完整相对路径
-- 不支持 `!` 否定模式和 `**` 递归通配（简化实现，覆盖 90% 场景）
+- 不支持 `!` 否定模式、`**` 递归通配、以及 `/` 开头的根级锚定模式（简化实现，覆盖 90% 场景）
 
 **修改 `should_include` 签名：**
 
@@ -225,7 +243,7 @@ def should_include(path: Path, work_path: Path, wikiignore_patterns: list[str] |
 
 - `scripts/convert.py` — HTML 转换逻辑
 - `scripts/scan.py` — 重命名检测 + `.wikiignore` 支持
-- `tests/test_scripts_integration.py` — 新增 5 个测试用例
+- `tests/test_scripts_integration.py` — 新增 7 个测试用例
 - `SKILL.md` / `SKILL_CN.md` — 补充 `markdownify` 依赖说明
 
 **不修改的文件（明确排除）：**
