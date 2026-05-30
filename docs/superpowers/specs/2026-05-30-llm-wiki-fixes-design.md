@@ -68,14 +68,15 @@ text = '\n'.join(line for line in lines if line)
 1. 收集候选：
    - deleted_entries = [(rel_path, entry) for rel_path, entry in index['files'].items()
                         if entry['status'] == 'deleted' and entry.get('ingested_hash') is not None]
-   - new_entries = [(rel_path, entry) for rel_path, entry in index['files'].items()
-                    if entry['status'] == 'new']
+   - new_entries = sorted([(rel_path, entry) for rel_path, entry in index['files'].items()
+                           if entry['status'] == 'new'], key=lambda x: x[0])
 
 2. 匹配规则（按优先级）：
    - 对 (new_path, new_entry)，查找是否存在 (del_path, del_entry) 满足：
      new_entry['hash'] == del_entry['ingested_hash']  →  文件 ingest 后未修改，仅被重命名
      或 new_entry['hash'] == del_entry['hash']        →  文件 ingest 后被修改过，hash 已更新
    - Tie-breaking（多个 del_entry 匹配同一个 new_entry）：
+     优先选择有 `ingested_at` 的条目（部分候选有、部分没有时，有 `ingested_at` 的优先）
      优先选择 `ingested_at` 最新的（最近被 ingest 的）
      若 `ingested_at` 相同，选择字典序最小的 `del_path`
      若都没有 `ingested_at`，选择字典序最小的 `del_path`
@@ -96,7 +97,7 @@ text = '\n'.join(line for line in lines if line)
 ```
 
 **行为契约：**
-- 重命名检测不改变 index 中文件总数（旧条目删除 + 新条目继承 = 净变化为零）
+- 成功匹配的重命名不会导致知识页面丢失；旧条目删除后新条目继承其关联，index 条目数相应减少 1
 - 只迁移 `ingested_hash` 不为 None 的条目；未 ingest 的文件不存在 knowledge page 断连问题
 - 迁移后 `converted_path` 强制置空，确保 `convert.py` 下次会为新的路径生成 md-cache
 
@@ -111,6 +112,7 @@ text = '\n'.join(line for line in lines if line)
 | 同一扫描周期内复制文件 | 原文件仍在磁盘上，不会被标记为 `deleted`，不会触发匹配 |
 | md-cache 删除失败 | 打印 `⚠ Warning`，不影响 index 迁移 |
 | 内容修改后重命名 | 若 hash != ingested_hash，status 设为 `stale`，用户会在下次 ingest 时自然处理 |
+| 文件在两次扫描之间既被修改又被重命名（无中间 scan） | hash 不匹配任何 deleted entry，重命名无法被检测，知识页面仍可能 orphan。此为 hash 方案固有局限 |
 
 ### 3.4 测试覆盖
 
@@ -172,6 +174,7 @@ text = '\n'.join(line for line in lines if line)
 **新增 `load_wikiignore(work_path: Path) -> list[str]`：**
 
 - 以 UTF-8 读取 `work_path / '.wikiignore'`
+- 每行去除首尾空白后再解析
 - 忽略空行和 `#` 开头的注释行
 - 返回有效模式字符串列表
 - 文件不存在时返回空列表
