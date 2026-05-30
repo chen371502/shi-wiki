@@ -34,6 +34,7 @@ text = '\n'.join(line for line in lines if line)
 2. 调用 `markdownify.markdownify(str(soup), heading_style="ATX")` 生成结构化 Markdown
 3. `markdownify` 原生支持 `<img>` → `![alt](src)`，因此移除现有手动图片提取逻辑，保持代码简洁
    - **行为变更：** 图片将从文末集中的 `## Images` 段落移至 HTML 中的原始内联位置，提升上下文关联性，但会改变输出布局
+   - 现有测试不依赖旧的 `## Images` 布局，无需修改现有用例
 4. 若 `markdownify` 未安装，返回错误提示字符串，风格与现有 "beautifulsoup4 not installed" 一致
 
 **接口不变：** `convert_html(src: Path, dst: Path) -> tuple[bool, str]`
@@ -89,6 +90,8 @@ text = '\n'.join(line for line in lines if line)
 4. 去重保护：
    - 一个 deleted_entry 只能被一个 new_entry 匹配
    - 若多个 new_entry 匹配同一个 deleted_entry，只匹配第一个（按 new_path 字典序），其余保持 'new'
+
+注意：先完成全部匹配计算，再统一执行迁移和删除，避免在迭代 index['files'] 时修改字典。
 ```
 
 **行为契约：**
@@ -126,7 +129,7 @@ text = '\n'.join(line for line in lines if line)
 
 1. 创建 `work/a.md`，执行 scan + convert
 2. 伪造 ingest 状态（写入 `knowledge_pages`、`ingested_at`、`ingested_hash`）
-3. **修改文件内容**（不改 hash，让 hash != ingested_hash）
+3. **修改文件内容，使新 hash ≠ 原 ingested_hash**
 4. 将 `a.md` 重命名为 `b.md`
 5. 执行 scan
 6. 断言：
@@ -149,6 +152,8 @@ text = '\n'.join(line for line in lines if line)
 - 忽略空行和 `#` 开头的注释行
 - 返回有效模式字符串列表
 - 文件不存在时返回空列表
+- 文件存在但无法读取或解码时（如权限错误、编码错误），视为解析失败：打印 `⚠ Warning`，返回空列表（回退到默认排除规则）
+- 单条模式不合法（如包含空字符）：跳过该行，继续解析其余行
 
 **新增 `matches_wikiignore(rel_path: str, patterns: list[str]) -> bool`：**
 
@@ -167,7 +172,7 @@ def should_include(path: Path, work_path: Path, wikiignore_patterns: list[str] |
 
 - 在现有硬编码排除逻辑之后，增加 `.wikiignore` 检查
 - `load_wikiignore` 在每次 `scan()` 调用时读取一次，将模式列表传入 `should_include`
-- **优先级：** 硬编码排除规则（`DEFAULT_EXCLUDE_PATTERNS`）优先于 `.wikiignore`；`.wikiignore` 不能覆盖硬编码规则
+- 硬编码规则在 `.wikiignore` 之前检查；`.wikiignore` 不能用于覆盖硬编码排除规则
 
 ### 4.3 边界情况
 
@@ -220,7 +225,7 @@ def should_include(path: Path, work_path: Path, wikiignore_patterns: list[str] |
 
 - `scripts/convert.py` — HTML 转换逻辑
 - `scripts/scan.py` — 重命名检测 + `.wikiignore` 支持
-- `tests/test_scripts_integration.py` — 新增 3 个测试用例
+- `tests/test_scripts_integration.py` — 新增 5 个测试用例
 - `SKILL.md` / `SKILL_CN.md` — 补充 `markdownify` 依赖说明
 
 **不修改的文件（明确排除）：**
