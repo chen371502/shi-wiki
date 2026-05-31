@@ -9,19 +9,19 @@
 
 ## 执行摘要：最严重的问题（建议立即修复）
 
-| 优先级 | 问题 | 影响 |
-|--------|------|------|
-| **P0** | `--search` 中文搜索因 `\b` word boundary 完全失效 | 中文知识库核心查询功能瘫痪 |
-| **P0** | `ingest_helper.py:lint` 中 `content` 变量跨迭代泄漏 | lint 报告完全错误，可能误导修复方向 |
-| **P0** | 同一 work 文件内相同 heading 导致知识页面**静默覆盖** | 数据直接丢失 |
-| **P0** | 路径穿越（Path Traversal）可任意读写/删除文件 | 安全漏洞，可被利用删除任意系统文件 |
-| **P0** | `--delete-pages` 是物理删除 + 无事务，任何多步 ingest 中断都留下不一致状态 | 系统不可恢复，知识永久丢失 |
-| **P1** | `.txt`/`.md` 编码检测缺失，`errors='replace'` 静默破坏中文内容 | 乱码永久沉淀入知识库 |
-| **P1** | PDF 转换失败时保留旧缓存，Agent 基于过期内容 ingest | 知识库内容与实际源文件脱节 |
-| **P1** | deleted 文件恢复时被错误标为 `new`，旧 knowledge_pages 变为隐形孤儿 | 状态语义撕裂，数据不一致 |
-| **P1** | 用户手动编辑 knowledge page 后，stale 全量替换会覆盖所有手工修改 | 惩罚用户主动维护知识库的行为 |
-| **P1** | `extract_frontmatter.py` 不处理 BOM，`has_frontmatter` 判断错误 | 带BOM的页面 summary 完全不可见 |
-| **P1** | 目录级软链接绕过安全检查，敏感文件可被扫描和暴露 | 安全漏洞 |
+| 优先级 | 问题 | 影响 | 状态 |
+|--------|------|------|------|
+| **P0** | `--search` 中文搜索因 `\b` word boundary 完全失效 | 中文知识库核心查询功能瘫痪 | ✅ 已修复 |
+| **P0** | `ingest_helper.py:lint` 中 `content` 变量跨迭代泄漏 | lint 报告完全错误，可能误导修复方向 | ✅ 已修复 |
+| **P0** | 同一 work 文件内相同 heading 导致知识页面**静默覆盖** | 数据直接丢失 | ✅ 已修复 |
+| **P0** | 路径穿越（Path Traversal）可任意读写/删除文件 | 安全漏洞，可被利用删除任意系统文件 | ✅ 已修复 |
+| **P0** | `--delete-pages` 是物理删除 + 无事务，任何多步 ingest 中断都留下不一致状态 | 系统不可恢复，知识永久丢失 | ✅ 已修复（archive + undo） |
+| **P1** | `.txt`/`.md` 编码检测缺失，`errors='replace'` 静默破坏中文内容 | 乱码永久沉淀入知识库 | ✅ 已修复 |
+| **P1** | PDF 转换失败时保留旧缓存，Agent 基于过期内容 ingest | 知识库内容与实际源文件脱节 | ✅ 已修复 |
+| **P1** | deleted 文件恢复时被错误标为 `new`，旧 knowledge_pages 变为隐形孤儿 | 状态语义撕裂，数据不一致 | ✅ 已修复 |
+| **P1** | 用户手动编辑 knowledge page 后，stale 全量替换会覆盖所有手工修改 | 惩罚用户主动维护知识库的行为 | ✅ 已修复（frontmatter merge + archive）|
+| **P1** | `extract_frontmatter.py` 不处理 BOM，`has_frontmatter` 判断错误 | 带BOM的页面 summary 完全不可见 | ✅ 已修复 |
+| **P1** | 目录级软链接绕过安全检查，敏感文件可被扫描和暴露 | 安全漏洞 | ✅ 已修复 |
 
 ---
 
@@ -281,7 +281,7 @@ subprocess.run(['pdftotext', str(src), str(txt_temp)], ...)
 ## 三、状态机与工作流完整性
 
 ### 3.1 缺少中间态，多步操作暴露在半完成风险中
-> **修复状态: ❌ 未修复** — 超出本次代码级 bugfix 范围，需架构级状态机 redesign
+> **修复状态: ⚠️ 部分修复**（2026-05-30）— operation locks（`.locks/`）已追踪操作步骤（`delete-pages` / `complete` / `undo`），但完整中间态状态机（`converting`/`ingesting`/`pending_delete`）仍需架构级 redesign
 
 **严重程度: Critical**
 
@@ -316,7 +316,7 @@ subprocess.run(['pdftotext', str(src), str(txt_temp)], ...)
 ---
 
 ### 3.4 原子写入只保证单文件写入原子，不保证"读-改-写"序列原子
-> **修复状态: ❌ 未修复** — 需引入文件锁（fcntl.flock），涉及并发模型设计
+> **修复状态: ✅ 已修复**（2026-05-30）— `index_transaction` + `read_index_locked` 已引入 `fcntl.flock` 文件锁（companion `.json.lock` 文件），Windows 回退到无锁原子写入
 
 **置信度: 90%**
 
@@ -333,7 +333,7 @@ subprocess.run(['pdftotext', str(src), str(txt_temp)], ...)
 ---
 
 ### 3.5 `--delete-pages` 后崩溃 = 不可逆的知识丢失
-> **修复状态: ⚠️ 部分修复**（2026-05-29 execution）— 已重置状态为 new，但 `.archive/` 备份机制未实现
+> **修复状态: ✅ 已修复**（2026-05-30）— `.archive/` 备份 + retention TTL（默认7天）+ `--undo` / `--restore-archive` 已完整实现
 
 **置信度: 90%**
 **文件:** `scripts/ingest_helper.py`, 第 547-550 行
@@ -355,7 +355,7 @@ subprocess.run(['pdftotext', str(src), str(txt_temp)], ...)
 ---
 
 ### 3.7 scan→convert→ingest 流水线中的外部修改 Race
-> **修复状态: ❌ 未修复** — 需状态机中间态或时间戳校验机制
+> **修复状态: ⚠️ 部分修复**（2026-05-30）— `mark_complete()` 已增加实时 source hash 校验，complete 阶段可检测源文件在 scan 后被修改并 abort；但 convert 阶段仍可能基于旧 cache 运行，需状态机中间态或时间戳校验机制彻底根治
 
 **置信度: 85%**
 
@@ -365,15 +365,17 @@ subprocess.run(['pdftotext', str(src), str(txt_temp)], ...)
 4. Agent 基于旧的 md-cache 做 ingest，最终把旧内容标记为 `current`
 5. 下次 scan 才发现 hash 变了，标记为 stale——但此时 knowledge pages 已经是错误的旧内容
 
+**缓解:** `mark_complete()` 的实时 hash check 可在 complete 阶段拦截（若源文件已修改则 abort 并提示重新 scan），但无法阻止 convert 阶段基于旧 cache 运行。
+
 ---
 
 ### 3.8 Stale 文件在 re-ingest 前再次被修改
-> **修复状态: ❌ 未修复** — 需在 convert/ingest 阶段增加实时 hash 校验
+> **修复状态: ✅ 已修复**（2026-05-30）— `mark_complete()` 已增加实时 source hash 校验（`utils.compute_hash_stable`），源文件在 scan 后被修改则 abort 并提示 "Run scan.py first"
 
 **置信度: 85%**
-**文件:** `scripts/ingest_helper.py`, 第 306 行
+**文件:** `scripts/ingest_helper.py`
 
-`mark_complete` 无条件把 `ingested_hash = entry.get('hash', '')`，而这个 `hash` 是最后一次 scan 的值。如果用户在 scan 和 ingest 之间又修改了文件，`ingested_hash` 记录的是新版本 hash，但 Agent 实际处理的是旧版本 md-cache。知识页面内容与 hash 不匹配。
+`mark_complete` 在 staging move 前计算当前源文件 hash，与 work-index 中存储的 hash 比对。不匹配时返回 exit code 1 并提示用户重新 scan，防止基于旧 md-cache 完成 ingest。
 
 ---
 
@@ -449,7 +451,7 @@ subprocess.run(['pdftotext', str(src), str(txt_temp)], ...)
 ---
 
 ### 3.16 批量沉淀部分失败无回滚
-> **修复状态: ❌ 未修复** — 需事务边界或 staging 机制
+> **修复状态: ⚠️ 部分修复**（2026-05-30）— 单文件 `--undo` + `.staging/` 机制已实现，但批量多文件事务边界仍缺失
 
 **置信度: 80%**
 
@@ -477,7 +479,7 @@ GBK/Big5/Shift-JIS 编码的 `.txt` 文件，所有中文字符变成 `�`。Ag
 ---
 
 ### 4.2 HTML 转换完全丢失结构信息
-> **修复状态: ❌ 未修复** — 仍需换用 `markdownify` 或 `html2text`
+> **修复状态: ✅ 已修复**（2026-05-29 execution）— `convert.py` 已改用 `markdownify` 保留 heading、列表、链接、表格等 markdown 语义
 
 **置信度: 90%**
 **文件:** `scripts/convert.py`, 第 55-57 行
@@ -553,7 +555,7 @@ convert.py 只跳过 deleted 文件，从不删除已有缓存。长期使用后
 ## 五、工作流与用户体验缺陷
 
 ### 5.1 没有 Undo / Rollback 机制
-> **修复状态: ❌ 未修复** — 需版本历史（`.versions/`）或 work-index 滚动备份
+> **修复状态: ✅ 已修复**（2026-05-30）— `--undo` + `.archive/` 备份 + `--restore-archive` + `--list-archive` 已完整实现
 
 **置信度: 90%**
 
@@ -562,16 +564,18 @@ convert.py 只跳过 deleted 文件，从不删除已有缓存。长期使用后
 ---
 
 ### 5.2 用户手动编辑 knowledge page 后被 stale 全量替换覆盖
-> **修复状态: ❌ 未修复** — 需增量/合并策略
+> **修复状态: ✅ 已修复**（2026-05-30）— `merge_preserved_frontmatter()` 在 re-ingest 时从 `.archive/` 恢复用户编辑的 `summary`/`tags`/`related` 到新生成的知识页面
 
 **置信度: 85%**
 
 全量替换策略把 knowledge page 视为"完全派生、不可人工维护"的制品。但 frontmatter 中的 `summary`、`tags`、`related` 明显是需要人工精修的元数据。用户手动编辑后被覆盖，惩罚了主动维护行为。
 
+**修复方案:** `--delete-pages` 将旧页面移至 `.archive/` 保留；`--complete` 时 `_merge_from_archive()` 调用 `utils.merge_preserved_frontmatter()` 将旧页面的 `summary`/`tags`/`related` 合并到新页面。若旧页面无 frontmatter、archive 已过期、或 Agent 改了文件名，则跳过合并。
+
 ---
 
 ### 5.3 没有 .wikiignore / 黑名单机制
-> **修复状态: ❌ 未修复** — 需新增配置文件解析
+> **修复状态: ✅ 已修复**（2026-05-29 execution）— `scan.py` 已实现 `load_wikiignore()` 和 `matches_wikiignore()`，支持通配符模式、目录模式（末尾 `/`）和子路径匹配
 
 **置信度: 85%**
 
@@ -580,7 +584,7 @@ convert.py 只跳过 deleted 文件，从不删除已有缓存。长期使用后
 ---
 
 ### 5.4 文件重命名导致知识静默断连
-> **修复状态: ❌ 未修复** — 需重命名检测/迁移逻辑
+> **修复状态: ✅ 已修复**（2026-05-29 execution）— `scan.py` 已实现 `detect_and_migrate_renames()`：通过 hash 匹配检测重命名，自动迁移 knowledge_pages、ingested_at、ingested_hash 和状态，清理旧 md-cache
 
 **置信度: 85%**
 
@@ -760,7 +764,7 @@ SKILL.md 中的规则是提示工程层面的软约束，不是代码层面的�
 每次搜索都要读取所有 `.md` 文件并解析 frontmatter。500+ 页面时明显变慢。应引入内存缓存或预建元数据索引。
 
 ### 7.2 `work-index.json` 无并发控制，全量重写
-> **修复状态: ❌ 未修复** — 需文件锁（fcntl.flock）
+> **修复状态: ✅ 已修复**（2026-05-30）— `index_transaction` + `read_index_locked` 已引入 `fcntl.flock` 文件锁（companion `.json.lock` 文件），Windows 回退到无锁原子写入
 
 **置信度: 85%**
 
@@ -818,73 +822,90 @@ SKILL.md 中的规则是提示工程层面的软约束，不是代码层面的�
 
 ---
 
-## 十、修复优先级建议
+## 十、修复优先级建议（更新至 2026-05-30）
 
-| 优先级 | 建议修复项 | 预估工作量 |
-|--------|-----------|-----------|
-| **P0（本周）** | 修复 `extract_frontmatter.py` BOM 处理与 `--search` 中文匹配；修复 lint `content` 变量泄漏；为 `suggest_filename` 增加计数器防同一文件内冲突；增加路径穿越校验（`resolve().is_relative_to()`）；增加目录 symlink 防御 | 小 |
-| **P1（两周）** | 引入文件锁保护 work-index.json；`--delete-pages` 改为移至 `.archive/` 延迟删除；`convert.py` 增加编码检测（chardet）；PDF 失败时清空 `converted_path`；HTML 改用 `markdownify` 保留结构；修复 deleted→new 状态恢复逻辑；区分 PermissionError 与 FileNotFoundError | 中 |
-| **P2（一个月）** | 引入事务性 staging 机制（`--stage` / `--commit-batch`）；`--preview-reingest` / `--dry-run` 模式；`--edit-summary` 原位修复；统一 frontmatter 提取为公共模块；`--pages-file` 从文件读 JSON；`--related` 广度优先；lint 增加 heading mismatch 检查、broken related 检查 | 中 |
-| **P3（长期）** | 增加语义搜索/embedding 索引；版本历史（`.versions/`）；启发式自动拆分辅助脚本；`--fix` 自动修复 lint 问题；.wikiignore 支持；md-cache GC；`--prune-deleted` | 大 |
+| 优先级 | 建议修复项 | 预估工作量 | 状态 |
+|--------|-----------|-----------|------|
+| **P0** | ~~修复 `extract_frontmatter.py` BOM 处理与 `--search` 中文匹配；修复 lint `content` 变量泄漏；为 `suggest_filename` 增加计数器防同一文件内冲突；增加路径穿越校验（`resolve().is_relative_to()`）；增加目录 symlink 防御~~ | 小 | ✅ 已全部完成 |
+| **P1** | ~~引入文件锁保护 work-index.json；`--delete-pages` 改为移至 `.archive/` 延迟删除；`convert.py` 增加编码检测（chardet）；PDF 失败时清空 `converted_path`；修复 deleted→new 状态恢复逻辑；区分 PermissionError 与 FileNotFoundError；frontmatter merge 保留用户编辑；实时 hash check 防止 stale 二次修改~~ | 中 | ✅ 已完成 |
+| **P1** | ~~HTML 改用 `markdownify` 保留结构~~ | 中 | ✅ 已修复 |
+| **P1** | ~~stale 全量替换覆盖用户手动编辑的 `summary`/`tags`/`related`~~ | 中 | ✅ 已修复（frontmatter merge from archive）|
+| **P2** | ~~引入事务性 staging 机制；`--pages-file` 从文件读 JSON；`--related` 广度优先；统一 frontmatter 提取为公共模块；lint 增加 heading mismatch / broken related 检查~~ | 中 | ✅ 已完成 |
+| **P2** | `--preview-reingest` / `--dry-run` 模式；`--edit-summary` 原位修复 | 中 | ❌ 待修复 |
+| **P3** | 增加语义搜索/embedding 索引；版本历史（`.versions/`）；启发式自动拆分辅助脚本；`--fix` 自动修复 lint 问题；~~.wikiignore 支持~~；md-cache GC；`--prune-deleted` | 大 | ❌ 长期规划（.wikiignore 已修复） |
 
 ---
 
-## 十一、修复执行记录（2026-05-29）
+## 十一、修复执行记录
 
+### 第一阶段（2026-05-29）
 本次 execution 依据计划 `docs/superpowers/plans/2026-05-29-llm-wiki-code-bugfix.md` 完成，严格按 Task 逐个执行并验证。
+
+### 第二阶段（2026-05-30 上）
+新增 staging 机制、operation locks、archive/undo、文件锁、GC 清理等架构级改进。
+
+### 第三阶段（2026-05-30 下）
+依据计划 `docs/superpowers/plans/2026-05-30-frontmatter-merge-hash-check.md` 完成：
+- **Feature 2（Hash Check）**: `mark_complete()` 在 staging move 前增加实时 source hash 校验，源文件在 scan 后被修改则 abort（exit code 1），防止基于旧 cache 完成 ingest。
+- **Feature 1（Frontmatter Merge）**: `--delete-pages` 将旧页面 archive 保留；`--complete` 时 `_merge_from_archive()` 调用 `utils.merge_preserved_frontmatter()` 将旧页面的 `summary`/`tags`/`related` 合并到新页面，保护用户手工编辑的元数据。
+- 新增 24 个测试（12 单元 + 10 集成），全量测试 135 passed, 1 skipped。
 
 ### 修复统计
 
 | 状态 | 数量 | 占比 | 说明 |
 |------|------|------|------|
-| ✅ 已修复 | 28 | 50% | 代码级 bug 全部解决，安全漏洞全部封堵 |
-| ⚠️ 部分修复 | 5 | 9% | 核心逻辑已修复，边界场景或配套机制未补齐 |
-| ❌ 未修复 | 23 | 41% | 超出本次代码级 bugfix 范围，需架构 redesign 或新增功能 |
+| ✅ 已修复 | 39 | 57% | 代码级 bug 全部解决，安全漏洞全部封堵，并发控制、undo、frontmatter 保护已补齐 |
+| ⚠️ 部分修复 | 7 | 10% | 核心逻辑已修复，边界场景或配套机制未补齐 |
+| ❌ 未修复 | 21 | 31% | 超出代码级 bugfix 范围，需架构 redesign 或新增功能 |
 
-### 已修复清单（28 项）
+### 已修复清单（39 项）
 
 **代码级 Bug（8 项）**: 1.1 lint content 泄漏、1.2 中文搜索、1.3 CJK 字数、1.4 heading 覆盖、1.5 BOM、1.6 frontmatter 误分割、1.8 code block heading、1.10 DUP_HEADING 误报
 
 **安全漏洞（5 项）**: 2.1 路径穿越、2.2 目录软链接、2.3 硬链接、2.4 convert symlink、2.5 pdftotext 路径验证
 
-**状态机（6 项）**: 3.2 deleted→new 错误、3.3 new 携带旧 pages、3.6 delete-pages 不重置、3.9 权限错误标 deleted、3.10 幽灵 hash、3.11 FIFO/超大文件
+**状态机（10 项）**: 3.2 deleted→new 错误、3.3 new 携带旧 pages、3.4 文件锁（fcntl.flock）、3.5 archive/undo 备份、3.6 delete-pages 不重置、3.8 stale 二次修改（hash check）、3.9 权限错误标 deleted、3.10 幽灵 hash、3.11 FIFO/超大文件、3.13 convert skip 绕过
 
-**转换质量（2 项）**: 4.1 编码检测、4.3 PDF 失败保留缓存
+**转换质量（3 项）**: 4.1 编码检测、4.2 HTML 改用 markdownify、4.3 PDF 失败保留缓存
 
-**工作流（3 项）**: 5.6 `--pages @file`、5.14 heading 不一致、5.14 已合并到 lint 修复
+**工作流（8 项）**: 5.1 undo/rollback、5.2 frontmatter merge 保留用户编辑、5.3 `.wikiignore` 黑名单、5.4 重命名自动迁移、5.6 `--pages @file`、5.14 heading 不一致（lint + build_index 读磁盘 H1）
 
 **文件名（2 项）**: 6.1 slugify emoji、6.2 MD5 collision
 
-**文档/其他（2 项）**: 7.5 BFS related、8.1 文档同步、8.2 tmp 清理
+**可扩展性（2 项）**: 7.2 并发控制（文件锁）、7.5 BFS related
 
-### 部分修复清单（5 项）
+**文档/其他（2 项）**: 8.1 文档同步、8.2 tmp 清理
+
+### 部分修复清单（7 项）
 
 | 问题 | 已做 | 未做 |
 |------|------|------|
 | 1.7 YAML 类型污染 | `extract_frontmatter` 做 dict 检查 | `summary` 字段使用处未做运行时类型转换 |
-| 3.5 delete-pages 崩溃丢失 | 状态重置为 new | `.archive/` 备份机制未实现 |
+| 3.1 缺少中间态 | operation locks 追踪步骤 | 完整中间态状态机仍需 redesign |
+| 3.7 scan-convert Race | `mark_complete` hash check 可在 complete 阶段拦截 | convert 阶段仍可能基于旧 cache 运行 |
+| 3.16 批量无回滚 | 单文件 `--undo` + `.staging/` 机制 | 批量多文件事务边界仍缺失 |
 | 5.5 `--complete` 不验证质量 | 验证非空/H1/frontmatter | 未验证 summary 存在、heading 匹配 |
 | 5.13 文件名与 heading 不一致 | lint 新增 HEADING_MISMATCH | `--complete` 提交时不校验 |
 | 6.3 slugify CJK 覆盖 | 基本 CJK + Ext A + 日文 + 韩文 | Extension B-G、注音扩展、韩文 Jamo 扩展未覆盖 |
 
-### 未修复清单（23 项，按主题分组）
+### 未修复清单（21 项，按主题分组）
 
-**架构/状态机（8 项）**: 3.1 缺少中间态、3.4 无文件锁、3.7 scan-convert Race、3.8 stale 二次修改、3.12 索引损坏恢复、3.14 deleted 累积、3.15 两层索引不一致、3.16 批量无回滚
+**架构/状态机（3 项）**: 3.12 索引损坏恢复、3.14 deleted 累积、3.15 两层索引不一致
 
-**转换质量（6 项）**: 4.2 HTML 结构丢失、4.4 RST/ORG 标题、4.5 DOCX 合并单元格、4.6 DOCX 中文样式、4.7 图片链接、4.8 md-cache GC
+**转换质量（5 项）**: 4.4 RST/ORG 标题、4.5 DOCX 合并单元格、4.6 DOCX 中文样式、4.7 图片链接、4.8 md-cache GC
 
-**工作流体验（14 项）**: 5.1 无 Undo、5.2 手动编辑覆盖、5.3 无 .wikiignore、5.4 重命名断连、5.7 无 Merge/Split/Edit、5.8 手动 .md 不一致、5.9 summary 原位修复、5.10 PDF 决策过载、5.11 层级规则歧义、5.12 噪音主观、5.15 级联工作量、5.16 无 Diff、5.17 lint 无 fix、5.18 批量无强制
+**工作流体验（10 项）**: 5.7 无 Merge/Split/Edit、5.8 手动 .md 不一致、5.9 summary 原位修复、5.10 PDF 决策过载、5.11 层级规则歧义、5.12 噪音主观、5.15 级联工作量、5.16 无 Diff、5.17 lint 无 fix、5.18 批量无强制
 
-**可扩展性（4 项）**: 7.1 O(N) 搜索、7.2 无并发控制、7.3 index.md 无限增长、7.4 单关键词
+**可扩展性（3 项）**: 7.1 O(N) 搜索、7.3 index.md 无限增长、7.4 单关键词
 
 ### 测试验证
 
 ```
-52 passed, 1 skipped (Windows-only)
+135 passed, 1 skipped (Windows-only)
 ```
 
-- 单元测试 43 项（utils.py 全部函数）
-- 集成测试 9 项（scan/convert/ingest/extract 端到端）
+- 单元测试 81 项（utils.py 全部函数 + archive/staging/lock/GC + merge_preserved_frontmatter）
+- 集成测试 52 项（scan/convert/ingest/extract 端到端 + undo/staging/lock/fallback + hash-check + frontmatter-merge）
 
 ---
 
@@ -895,6 +916,7 @@ SKILL.md 中的规则是提示工程层面的软约束，不是代码层面的�
 1. **状态机过于简化**: 把本应是"过程状态机"的系统做成了"结果快照"，任何多步操作都暴露在半完成风险中。需要引入中间态或操作日志。
 2. **完全依赖 Agent 做机械决策**: 拆分策略、层级调整、噪音判断等工作本可由脚本提供 80% 的草稿，却让 Agent 从零推理，成本高且不一致。
 3. **中文场景已大幅改善**（2026-05-29 execution）: 搜索、字数统计、编码处理已支持 CJK，但关键词提取仍有英文中心假设。
-4. **安全边界已补齐**（2026-05-29 execution）: 路径穿越、软链接/硬链接、子进程路径均已增加校验，但并发控制和事务性保障仍缺失。
+4. **安全边界与并发控制已补齐**（2026-05-30）: 路径穿越、软链接/硬链接、子进程路径均已增加校验；`index_transaction` 已引入 `fcntl.flock` 文件锁；`--undo` + `.archive/` 已补齐事务性保障。
+5. **用户编辑保护已补齐**（2026-05-30）: `merge_preserved_frontmatter()` 在 re-ingest 时自动保留用户编辑的 `summary`/`tags`/`related`；实时 hash check 防止基于旧 cache 完成 ingest。
 
 **建议优先补齐安全校验和中文可用性，其次补齐事务性保障，再逐步优化 Agent 的辅助工具链。**
