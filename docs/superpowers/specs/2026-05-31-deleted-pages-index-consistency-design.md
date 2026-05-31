@@ -17,6 +17,8 @@ Align `extract_frontmatter.py` query commands with `build_index` behavior: exclu
 
 Leave orphan pages (manually created `.md` files not tracked in `work-index.json`) untouched — they are a separate issue (5.8).
 
+**Scope note on `--file`:** The `--file <page.md>` command is a direct lookup by explicit filename and is **intentionally exempt** from this filtering. If a user explicitly requests a specific page, the system should show it regardless of source status. This preserves the command's identity as a low-level metadata extractor rather than a filtered view. All other commands (`--all`, `--summarize`, `--search`, `--related`) are aggregate/discovery commands and are in scope.
+
 ## Approach Selection
 
 Three approaches were considered:
@@ -36,9 +38,11 @@ Three approaches were considered:
 Add `_load_page_status_map(kb_path: Path) -> dict` to `scripts/extract_frontmatter.py`:
 
 - Use `utils.read_index_locked()` to safely read `work-index.json`.
+- Iterate over `index['files']` entries. For each entry, extract `status` and `knowledge_pages`.
+- **Entry-level error handling:** If an individual entry lacks a `status` key, has `knowledge_pages: null`, or has another malformed field, **skip that entry and continue building the map from valid entries**. Do not abandon the entire map because of one bad entry.
 - Build a mapping: `{knowledge_page_filename: source_status}`.
 - If a knowledge page filename is referenced by multiple source entries, **non-`deleted` status takes precedence** (conservative: never hide an active page).
-- Return an empty dict on any error (missing index, corrupt JSON, timeout) — falls back to showing all pages for backward compatibility.
+- Only return an empty dict for **file-level** errors (missing index, corrupt JSON at the top level, read timeout) — falls back to showing all pages for backward compatibility.
 
 ### 2. Modified Commands
 
@@ -54,6 +58,25 @@ Apply filtering to all four disk-scanning commands in `scripts/extract_frontmatt
 ### 3. Filtering Logic
 
 ```python
+def _load_page_status_map(kb_path: Path) -> dict:
+    ...
+    page_status = {}
+    for rel_path, entry in index.get('files', {}).items():
+        try:
+            status = entry.get('status')
+            pages = entry.get('knowledge_pages', []) or []
+        except (AttributeError, TypeError):
+            continue  # Skip malformed entry
+        for p in pages:
+            filename = p.get('filename')
+            if not filename:
+                continue
+            # Non-deleted status takes precedence
+            if status != 'deleted' or filename not in page_status:
+                page_status[filename] = status
+    return page_status
+
+# Filtering usage:
 page_status = _load_page_status_map(kb_path)
 for md_file in sorted(kb_path.glob('*.md')):
     if md_file.name == 'index.md':
@@ -87,9 +110,13 @@ Add the following test cases to the test suite:
 2. **`test_search_excludes_deleted_pages`** — Same setup, run `--search` with a keyword matching the deleted page, assert zero matches.
 3. **`test_all_excludes_deleted_pages`** — Same setup, run `--all`, assert the page is not in the JSON array.
 4. **`test_related_bfs_excludes_deleted_pages`** — Create an active page A with `related: [B.md]`, where B belongs to a deleted source; run `--related A.md`, assert B is not traversed.
-5. **`test_active_pages_still_included`** — Verify normal (non-deleted) source files' knowledge pages still appear in all four commands.
-6. **`test_orphan_pages_still_included`** — Create an orphan `.md` not tracked in `work-index.json`; verify it still appears in `--summarize` and `--search`.
-7. **`test_missing_index_falls_back`** — Remove `work-index.json`, run `--summarize`, verify all pages are shown (backward compatibility).
+5. **`test_related_seed_deleted_page_returns_not_found`** — Run `--related` starting from a page that belongs to a deleted source; assert exit code 1 and "No page found" output.
+6. **`test_related_chain_through_deleted_excludes_transitive`** — Create A (active) → B (deleted) → C (active) chain; run `--related A.md`, assert C is not reached.
+7. **`test_active_pages_still_included`** — Verify normal (non-deleted) source files' knowledge pages still appear in all four commands.
+8. **`test_orphan_pages_still_included`** — Create an orphan `.md` not tracked in `work-index.json`; verify it still appears in `--summarize` and `--search`.
+9. **`test_status_map_non_deleted_precedence`** — Create two source entries referencing the same knowledge page, one `deleted` and one `current`; verify the page is still shown in queries.
+10. **`test_missing_index_falls_back`** — Remove `work-index.json`, run `--summarize`, verify all pages are shown (backward compatibility).
+11. **`test_corrupted_index_falls_back`** — Write invalid JSON to `work-index.json`, run `--summarize`, verify all pages are shown (backward compatibility).
 
 ## Edge Cases
 
