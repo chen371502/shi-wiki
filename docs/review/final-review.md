@@ -442,7 +442,7 @@ subprocess.run(['pdftotext', str(src), str(txt_temp)], ...)
 ---
 
 ### 3.15 Deleted 文件的 knowledge pages 在两层索引中状态不一致
-> **修复状态: ❌ 未修复** — `--summarize`/`--search` 直接扫磁盘 vs `--build-index` 读索引的设计冲突
+> **修复状态: ✅ 已修复**（2026-05-31）— `extract_frontmatter.py` 已引入 `_load_page_status_map()` 读取 `work-index.json`，`--summarize`/`--search`/`--all`/`--related` 统一过滤 deleted 状态的知识页面，与 `--build-index` 行为对齐
 
 **置信度: 80%**
 
@@ -856,7 +856,7 @@ SKILL.md 中的规则是提示工程层面的软约束，不是代码层面的�
 |------|------|------|------|
 | ✅ 已修复 | 39 | 57% | 代码级 bug 全部解决，安全漏洞全部封堵，并发控制、undo、frontmatter 保护已补齐 |
 | ⚠️ 部分修复 | 7 | 10% | 核心逻辑已修复，边界场景或配套机制未补齐 |
-| ❌ 未修复 | 21 | 31% | 超出代码级 bugfix 范围，需架构 redesign 或新增功能 |
+| ❌ 未修复 | 20 | 29% | 超出代码级 bugfix 范围，需架构 redesign 或新增功能 |
 
 ### 已修复清单（39 项）
 
@@ -890,7 +890,7 @@ SKILL.md 中的规则是提示工程层面的软约束，不是代码层面的�
 
 ### 未修复清单（21 项，按主题分组）
 
-**架构/状态机（3 项）**: 3.12 索引损坏恢复、3.14 deleted 累积、3.15 两层索引不一致
+**架构/状态机（2 项）**: 3.12 索引损坏恢复、3.14 deleted 累积
 
 **转换质量（5 项）**: 4.4 RST/ORG 标题、4.5 DOCX 合并单元格、4.6 DOCX 中文样式、4.7 图片链接、4.8 md-cache GC
 
