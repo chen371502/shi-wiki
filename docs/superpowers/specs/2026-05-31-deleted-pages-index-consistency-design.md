@@ -62,14 +62,19 @@ def _load_page_status_map(kb_path: Path) -> dict:
     ...
     page_status = {}
     for rel_path, entry in index.get('files', {}).items():
-        try:
-            status = entry.get('status')
-            pages = entry.get('knowledge_pages', []) or []
-        except (AttributeError, TypeError):
-            continue  # Skip malformed entry
+        if not isinstance(entry, dict):
+            continue
+        status = entry.get('status')
+        if status is None:
+            continue  # Skip entries without a status key
+        pages = entry.get('knowledge_pages', []) or []
+        if not isinstance(pages, list):
+            continue
         for p in pages:
+            if not isinstance(p, dict):
+                continue
             filename = p.get('filename')
-            if not filename:
+            if not isinstance(filename, str) or not filename:
                 continue
             # Non-deleted status takes precedence
             if status != 'deleted' or filename not in page_status:
