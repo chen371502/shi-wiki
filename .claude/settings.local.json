@@ -1,0 +1,20 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(PYTHONPATH=scripts pytest tests/test_scripts_integration.py -k lint -v)",
+      "Bash(PYTHONPATH=scripts pytest tests/ -v)",
+      "Bash(git add:*)",
+      "Bash(git commit:*)",
+      "Bash(python -m pytest tests/test_utils.py::test_merge_preserved_frontmatter_drops_null_summary -v)",
+      "Bash(python -m pytest tests/test_scripts_integration.py::TestScan::test_scan_preserves_recovered_knowledge_pages -v)",
+      "Bash(python -m pytest tests/test_utils.py -k merge_preserved -v)",
+      "Bash(python -m pytest tests/test_utils.py::TestMergePreservedFrontmatter -v)",
+      "Bash(python -m pytest tests/test_utils.py -v)",
+      "Bash(python -m pytest tests/ -v)",
+      "Bash(python -m pytest tests/test_scripts_integration.py::test_recover_index_from_missing_index -v)",
+      "Bash(python -m pytest tests/ -v --timeout=120 -x)",
+      "Bash(python -m pytest tests/ -v -x)",
+      "Bash(python -m pytest tests/test_scripts_integration.py -v -x -k \"recover_index\")"
+    ]
+  }
+}
